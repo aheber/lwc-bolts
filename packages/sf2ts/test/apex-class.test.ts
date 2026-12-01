@@ -364,7 +364,7 @@ export { s };`,
     const modules = [...convertedComp.text.matchAll(/declare module "([^"]+)"/g)].map((m) => m[1]);
     // the first find, and the only @AuraEnabled helper, whichever order they're in
     assert.deepEqual(modules, ["@salesforce/apex/Svc.find", "@salesforce/apex/Svc.helper"]);
-    assert.match(convertedComp.text, /\(param: \{ name: string \}\): Promise<string>;\n  \};\n  export default find;/);
+    assert.match(convertedComp.text, /\(param: \{ name\?: string \| null \| undefined \}\): Promise<string>;\n  \};\n  export default find;/);
     assert.deepEqual(typeCheck([convertedComp.text]), []);
   });
 
@@ -542,7 +542,7 @@ export { holder };`,
         "classes/Casey.cls",
       ),
     );
-    assert.match(convertedComp.text, /\(param: \{ i: Apex\.Casey\.Inner; j: Apex\.Casey\.Inner \}\): Promise<Apex\.Casey>;/);
+    assert.match(convertedComp.text, /\(param: \{ i\?: Apex\.Casey\.Inner \| null \| undefined; j\?: Apex\.Casey\.Inner \| null \| undefined \}\): Promise<Apex\.Casey>;/);
     assert.deepEqual(typeCheck([convertedComp.text]), []);
   });
 

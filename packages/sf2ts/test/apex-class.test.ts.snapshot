@@ -43,9 +43,9 @@ declare module "@salesforce/apex/Accounts.load" {
    *   load({ recordId: '001' });
    */
   const load: {
-    (param: { /** the record to load */ recordId: string; /** how many levels deep */ depth: number }): Promise<Apex.Accounts>;
+    (param: { /** the record to load */ recordId?: string | null | undefined; /** how many levels deep */ depth?: number | null | undefined }): Promise<Apex.Accounts>;
     adapter: import("lwc").WireAdapterConstructor<
-      { /** the record to load */ recordId: string; /** how many levels deep */ depth: number },
+      { /** the record to load */ recordId?: string | null | undefined; /** how many levels deep */ depth?: number | null | undefined },
       { error?: unknown; data?: Apex.Accounts; }
     >;
   };
@@ -109,7 +109,7 @@ declare module "@salesforce/apex/TestClass1.method1" {
    * \`\`\`
    */
   const method1: {
-    (param: { blarg: string; yip: string }): Promise<string[]>;
+    (param: { blarg?: string | null | undefined; yip?: string | null | undefined }): Promise<string[]>;
   };
   export default method1;
 }
@@ -123,9 +123,9 @@ declare module "@salesforce/apex/TestClass1.method2" {
    * \`\`\`
    */
   const method2: {
-    (param: { blarg: string; yip: string }): Promise<string[]>;
+    (param: { blarg?: string | null | undefined; yip?: string | null | undefined }): Promise<string[]>;
     adapter: import("lwc").WireAdapterConstructor<
-      { blarg: string; yip: string },
+      { blarg?: string | null | undefined; yip?: string | null | undefined },
       { error?: unknown; data?: string[]; }
     >;
   };
@@ -169,9 +169,9 @@ declare module "@salesforce/apex/SampleContinuationClass.processResponse" {
    * \`\`\`
    */
   const processResponse: {
-    (param: { labels: string[]; state: unknown }): Promise<unknown>;
+    (param: { labels?: string[] | null | undefined; state?: unknown }): Promise<unknown>;
     adapter: import("lwc").WireAdapterConstructor<
-      { labels: string[]; state: unknown },
+      { labels?: string[] | null | undefined; state?: unknown },
       { error?: unknown; data?: unknown; }
     >;
   };
@@ -199,7 +199,7 @@ declare module "@salesforce/apex/Outer.get" {
    * \`\`\`
    */
   const get: {
-    (param: { o: Outer }): Promise<Outer.Inner>;
+    (param: { o?: Outer | null | undefined }): Promise<Outer.Inner>;
   };
   export default get;
 }
@@ -227,7 +227,7 @@ declare module "@salesforce/apex/Outer.get" {
    * \`\`\`
    */
   const get: {
-    (param: { o: Acme.Apex.Outer }): Promise<Acme.Apex.Outer.Inner>;
+    (param: { o?: Acme.Apex.Outer | null | undefined }): Promise<Acme.Apex.Outer.Inner>;
   };
   export default get;
 }
@@ -259,9 +259,9 @@ declare module "@salesforce/apex/TestClass1.method1" {
    * \`\`\`
    */
   const method1: {
-    (param: { blarg: Apex.TestClass1; yip: Apex.TestClass1.TestClass2 }): Promise<Apex.TestClass1.TestClass2[]>;
+    (param: { blarg?: Apex.TestClass1 | null | undefined; yip?: Apex.TestClass1.TestClass2 | null | undefined }): Promise<Apex.TestClass1.TestClass2[]>;
     adapter: import("lwc").WireAdapterConstructor<
-      { blarg: Apex.TestClass1; yip: Apex.TestClass1.TestClass2 },
+      { blarg?: Apex.TestClass1 | null | undefined; yip?: Apex.TestClass1.TestClass2 | null | undefined },
       { error?: unknown; data?: Apex.TestClass1.TestClass2[]; }
     >;
   };

@@ -506,11 +506,14 @@ class ApexFile {
   #writeMethodModule({ nameNode, returnType, params, cacheable, continuation, doc, signature }: MethodModule): void {
     const builder = this.#builder;
     const name = nameNode.text;
-    // `@param` docs are repeated on the parameter object's properties, which is where editors show them
+    // `@param` docs are repeated on the parameter object's properties, which is where editors show them.
+    // Any Apex parameter can be passed null, and one left out (or undefined) reaches Apex as null.
+    // `undefined` is spelled out for projects with `exactOptionalPropertyTypes`.
     const paramType = `{ ${Array.from(params.entries())
       .map(([param, type]) => {
         const paramDoc = doc?.params.get(param.toLowerCase());
-        return `${paramDoc ? `/** ${inlineDoc(paramDoc)} */ ` : ""}${param}: ${type}`;
+        const nullable = type === "unknown" ? type : `${type} | null | undefined`;
+        return `${paramDoc ? `/** ${inlineDoc(paramDoc)} */ ` : ""}${param}?: ${nullable}`;
       })
       .join("; ")} }`;
     const packagePrefix = this.#packageNamespace === undefined ? "" : `${this.#packageNamespace}.`;
