@@ -73,6 +73,11 @@
           "default": true,
           "markdownDescription": "%configuration.maintainLwcConfigs.markdownDescription%"
         },
+        "lwcBolts.templates.suggestInExpressions": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "%configuration.templates.suggestInExpressions.markdownDescription%"
+        },
         "lwcBolts.contentMapper.apexNamespace": {
           "type": [
             "string",

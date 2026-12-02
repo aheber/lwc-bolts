@@ -15,6 +15,7 @@ import {
   type ProjectSetup,
   type TypeScript7Unavailable,
 } from "./setup.ts";
+import { isLwcTemplate, LOOKBEHIND, mayStartOperand, startsOperand, SUGGEST_SECTION, SUGGEST_SETTING } from "./templateSuggest.ts";
 import { satisfiesMinimum } from "./versions.ts";
 
 const requireFromExtension = createRequire(import.meta.url);
@@ -98,6 +99,7 @@ async function activateTypeScript7(
 function registerFeatures(api: ExtensionAPI, context: vscode.ExtensionContext): void {
   safely("registering the content mapper", () => registerContentMapper(api, context));
   safely("registering the auto-import rewrites", () => registerAutoImportRewrites(api, context));
+  safely("registering suggestions in template expressions", () => registerTemplateSuggest(context));
 }
 
 /** Runs one of the extension's features, logging an error instead of failing activation. */
@@ -177,6 +179,32 @@ function registerAutoImportRewrites(api: ExtensionAPI, context: vscode.Extension
     api.registerLspMiddleware("textDocument/completion", (result) => rewriteCompletions(result)),
     api.registerLspMiddleware("completionItem/resolve", (result) => rewriteResolvedCompletion(result)),
     api.registerLspMiddleware("textDocument/codeAction", (result, { params }) => rewriteCodeActions(result, params.textDocument.uri)),
+  );
+}
+
+/** Asks for suggestions when an operand starts in the active editor's LWC template (see startsOperand). */
+function registerTemplateSuggest(context: vscode.ExtensionContext): void {
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeTextDocument((event) => {
+      const { document, contentChanges, reason } = event;
+      // typing: one insertion, by one cursor, not undoing or redoing
+      if (reason !== undefined || contentChanges.length !== 1 || vscode.window.activeTextEditor?.document !== document) {
+        return;
+      }
+      const [change] = contentChanges;
+      if (change!.rangeLength !== 0 || !mayStartOperand(change!.text) || !isLwcTemplate(document.uri.fsPath, document.languageId)) {
+        return;
+      }
+      if (!vscode.workspace.getConfiguration(SUGGEST_SECTION, document.uri).get<boolean>(SUGGEST_SETTING, true)) {
+        return;
+      }
+      // up to what was typed: an auto-closed pair's closer is after the cursor
+      const end = change!.rangeOffset + 1;
+      if (startsOperand(document.getText().slice(Math.max(0, end - LOOKBEHIND), end))) {
+        // once the edit's done, so the cursor is after what was typed
+        setTimeout(() => void vscode.commands.executeCommand("editor.action.triggerSuggest"));
+      }
+    }),
   );
 }
 

@@ -83,6 +83,10 @@ async function activate({
   const taskEndListeners = [];
   /** @type {{ pattern: string, listeners: Record<"change" | "create" | "delete", Function[]> }[]} */
   const watchers = [];
+  /** @type {Function[]} */
+  const documentListeners = [];
+  /** The document in the active editor, if any. */
+  let activeDocument;
   const state = new Map();
   const message =
     (level) =>
@@ -166,6 +170,10 @@ async function activate({
         configurationListeners.push(listener);
         return { dispose() {} };
       },
+      onDidChangeTextDocument: (listener) => {
+        documentListeners.push(listener);
+        return { dispose: () => documentListeners.splice(documentListeners.indexOf(listener), 1) };
+      },
       createFileSystemWatcher: ({ pattern }) => {
         const watcher = { pattern, listeners: { change: [], create: [], delete: [] } };
         watchers.push(watcher);
@@ -174,6 +182,9 @@ async function activate({
       },
     },
     window: {
+      get activeTextEditor() {
+        return activeDocument && { document: activeDocument };
+      },
       showWarningMessage: message("warning"),
       showInformationMessage: message("information"),
       showErrorMessage: message("error"),
@@ -263,6 +274,20 @@ async function activate({
     serverListeners.forEach((listener) => listener({ version }));
     await settle();
   };
+  /**
+   * Types `text` at the `|` in `content`, a document at `fsPath`, as VS Code reports it: the document after
+   * the edit, and the change. Unless `active` is false, the document is the active editor's. Resolves once
+   * the extension has had the chance to react.
+   */
+  const type = async (fsPath, content, text, { languageId = "html", active = true, reason = undefined, changes = 1 } = {}) => {
+    const offset = content.indexOf("|");
+    const after = content.slice(0, offset) + text + content.slice(offset + 1);
+    const document = { uri: fileUri(fsPath), languageId, getText: () => after };
+    activeDocument = active ? document : undefined;
+    const change = { rangeOffset: offset, rangeLength: 0, text };
+    documentListeners.forEach((listener) => listener({ document, reason, contentChanges: Array(changes).fill(change) }));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  };
   /** Installs TypeScript 7, as the user would from the Extensions view. */
   const installTypeScript7 = async () => {
     typescript7 = true;
@@ -287,6 +312,7 @@ async function activate({
     settle,
     changeFiles,
     changeSfdxProject,
+    type,
   };
 }
 
@@ -480,6 +506,52 @@ describe("content mapper registration", () => {
       apexNamespace: "Org",
       suppressDiagnosticsExtensions: HANDLED,
     });
+  });
+});
+
+describe("suggestions in template expressions", () => {
+  const template = "/p/force-app/main/default/lwc/orders/orders.html";
+  const suggested = (executed) => executed.filter(([id]) => id === "editor.action.triggerSuggest").length;
+
+  it("asks for suggestions where an operand starts in an LWC template", async () => {
+    const { type, executed } = await activate();
+    await type(template, "<template><lightning-input value=|></lightning-input></template>", "{}");
+    await type(template, "<template><p>{format(title, |}</p></template>", " ");
+    assert.equal(suggested(executed), 2);
+  });
+
+  it("doesn't ask elsewhere: in literal text, another file, or another editor's document", async () => {
+    const { type, executed } = await activate();
+    await type(template, "<template><p>Total |</p></template>", "(");
+    await type(template, "<template><p>{title|}</p></template>", " ");
+    await type("/p/site/index.html", "<p>|</p>", "{}");
+    await type("/p/force-app/main/default/lwc/orders/orders.js", "const x = |", "{}", { languageId: "javascript" });
+    await type(template, "<template><p>|</p></template>", "{}", { active: false });
+    assert.equal(suggested(executed), 0);
+  });
+
+  it("doesn't ask when undoing, redoing, or editing with several cursors", async () => {
+    const { type, executed } = await activate();
+    await type(template, "<template><p>|</p></template>", "{}", { reason: 1 });
+    await type(template, "<template><p>|</p></template>", "{}", { changes: 2 });
+    assert.equal(suggested(executed), 0);
+  });
+
+  it("doesn't ask when lwcBolts.templates.suggestInExpressions is off", async () => {
+    const { type, executed } = await activate({ settings: { suggestInExpressions: { globalValue: false } } });
+    await type(template, "<template><p>|</p></template>", "{}");
+    assert.equal(suggested(executed), 0);
+  });
+
+  it("contributes the setting, on by default", () => {
+    assert.equal(manifest.contributes.configuration.properties["lwcBolts.templates.suggestInExpressions"].default, true);
+  });
+
+  it("stops asking once the extension is deactivated", async () => {
+    const { type, executed, context } = await activate();
+    context.subscriptions.forEach((subscription) => subscription.dispose());
+    await type(template, "<template><p>|</p></template>", "{}");
+    assert.equal(suggested(executed), 0);
   });
 });
 

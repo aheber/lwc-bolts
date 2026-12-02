@@ -5,6 +5,7 @@ import type { ConversionOutput, MapPair } from "./types.ts";
  * Diagnostics aren't a feature: they're mapped whatever a piece's features are.
  */
 export const MapFeature = {
+  Completion: 4,
   Definition: 8,
   All: 1048575,
 } as const;

@@ -14,6 +14,8 @@ import { TEMPLATE_HELPERS } from "../src/lightning-component-bundle/templates/he
 import { bundleApiVersion, convert, MetadataType } from "../src/index.ts";
 import { MapFeature } from "../src/text-builder.ts";
 import { checkProject } from "./helpers.ts";
+import { loadTemplateCompiler } from "../src/lightning-component-bundle/templates/ast.ts";
+import { PLACEHOLDER, repairTemplate } from "../src/lightning-component-bundle/templates/repair.ts";
 
 /**
  * Base components standing in for lightning-base-components' definitions, so these tests don't change when
@@ -1059,5 +1061,323 @@ export default class C {
         assert.match(errors[1]!, /Property 'nope' does not exist on type 'Item'/);
       });
     });
+  });
+});
+
+describe("unfinished expressions", () => {
+  /** What the converter writes after an unfinished expression's trimmed text (see repairTemplate). */
+  const FINISH = "\n// @ts-ignore\n__lwcUnfinished";
+  const compilerOptions = {
+    strict: true,
+    noEmit: true,
+    target: "es2022",
+    module: "esnext",
+    moduleResolution: "bundler",
+    lib: ["es2022", "dom"],
+    types: [],
+  };
+  const component = `type Item = { id: string; name: string; children: Item[] };
+export default class C {
+  items: Item[] = [];
+  hidden = false;
+  title = "";
+  settings: { data?: { currency: string } } = {};
+  config = { additionalSOQL: "", enableCursors: false };
+  format(value: string): string { return value; }
+  handleChange(event: Event): void {}
+}
+`;
+  /** Valid templates of the component, below complex expressions' version and at it. */
+  const TEMPLATES = [
+    {
+      apiVersion: 62,
+      content: `<template>
+  <h1 onclick={handleChange} title={title}>{title}</h1>
+  <template lwc:if={hidden}><p>{config.additionalSOQL}</p></template>
+  <template lwc:elseif={config.enableCursors}><p></p></template>
+  <template for:each={items} for:item="item" for:index="i">
+      <div key={item.id} onclick={handleChange}>
+          <span>{item.name} and {i}</span>
+          <template iterator:it={item.children}><b key={it.value.id}>{it.value.name}</b></template>
+      </div>
+  </template>
+  <lightning-input label={title} max-length={config.additionalSOQL} onchange={handleChange}></lightning-input>
+  <input type="checkbox" checked={config.enableCursors}>
+</template>`,
+    },
+    {
+      apiVersion: 66,
+      content: `<template>
+  <p title="{format(title)}" class="{config.additionalSOQL}">{items.length} {config.additionalSOQL ?? title}</p>
+  <template lwc:if="{hidden && config.enableCursors}"><p>{format(title).length}</p></template>
+  <template for:each="{items}" for:item="item"><p key={item.id}>{format(item.name)} {item.children}</p></template>
+  <button onclick="{(event) => handleChange(event)}">{items[0]} {items.slice(1)}</button>
+  <lightning-input label="{title}" max-length={config.additionalSOQL} onchange={handleChange}></lightning-input>
+  <p title="{items.length > 0 ? title : config.additionalSOQL}" hidden="{!hidden}">{format(config.additionalSOQL ?? title)}</p>
+  <p>{items.map((item) => item.name).join(title)} {format(title) + format(config.additionalSOQL)}</p>
+</template>`,
+    },
+  ];
+  /** The template offsets that `virtual` text in the output maps to. */
+  const sourcesOf = (result: ConvertedTemplate, virtual: string) =>
+    mappedText(result, "")
+      .map(([text], i) => [text, result.mapData[i * 2]!.sourcePos] as const)
+      .filter(([text]) => text === virtual)
+      .map(([, position]) => position);
+
+  it("writes the trimmed text back after the expression, finished by a name on the next line that maps nowhere", async () => {
+    const content = `<template>
+    <lightning-input value={config.} name="additionalSOQL" label="Additional SOQL" onblur={handleChange}></lightning-input>
+</template>`;
+    const result = await convertTemplate(content, "./c.js");
+    assert.equal(
+      templateCode(result.text),
+      `({ value: $cmp.config.${FINISH} }) satisfies __lwcLightning0;
+({ name: undefined }) satisfies __lwcLightning0;
+({ label: undefined }) satisfies __lwcLightning0;
+[$cmp.handleChange] satisfies [(...args: any[]) => unknown];
+` + templateCode(result.text).slice(templateCode(result.text).indexOf("type __lwcLightning0")),
+    );
+    assert.deepEqual(sourcesOf(result, "."), [content.indexOf("config.") + "config".length]);
+    assert.ok(
+      mappedText(result, content).every(([virtual]) => !virtual.includes("__lwcUnfinished")),
+      "the made-up name maps to nothing in the template",
+    );
+  });
+
+  it("writes an optional member access back as it is", async () => {
+    const result = await convertTemplate("<template><p>{settings?.}</p></template>", "./c.js");
+    assert.equal(templateCode(result.text), `$cmp.settings?.${FINISH};\n`);
+  });
+
+  it("writes whitespace around the dot back as it is, mapped to the template", async () => {
+    const content = "<template><p>{settings .\n}</p></template>";
+    const result = await convertTemplate(content, "./c.js");
+    assert.equal(templateCode(result.text), `$cmp.settings .\n${FINISH};\n`);
+    assert.deepEqual(sourcesOf(result, " .\n"), [content.indexOf(" .")]);
+  });
+
+  it("finishes a complex expression inside its parentheses", async () => {
+    const result = await convertTemplate('<template><p title="{title ?? settings.}"></p></template>', "./c.js", { apiVersion: 66 });
+    assert.equal(templateCode(result.text), `($cmp.title ?? $cmp.settings.${FINISH});\n`);
+  });
+
+  it("finishes each of several, and converts the rest of the template", async () => {
+    const result = await convertTemplate(
+      '<template>{title.}<template for:each={items} for:item="item"><p key={item.} onclick={handleChange}>{item.name.}</p></template></template>',
+      "./c.js",
+    );
+    assert.equal(
+      templateCode(result.text),
+      `$cmp.title.${FINISH};
+for (const item of $cmp.items ?? []) {
+  void item;
+  item.${FINISH};
+  [$cmp.handleChange] satisfies [(...args: any[]) => unknown];
+  item.name.${FINISH};
+}
+`,
+    );
+  });
+
+  it("reports the compiler's error on each, and nothing else", async () => {
+    const content = "<template><p title={settings.}>{title.}</p></template>";
+    const result = await convertTemplate(content, "./c.js");
+    assert.deepEqual(
+      result.diagnostics.map(({ message, start, length }) => [message.slice(0, "LWC1083".length), content.slice(start, start + length)]),
+      [
+        ["LWC1083", "title={settings.}"],
+        ["LWC1083", "{title.}"],
+      ],
+    );
+  });
+
+  it("type checks the rest, keeping errors the finished expression would have", async () => {
+    const content = `<template>
+    <p title={settings.data.}>{titel}</p>
+</template>`;
+    const result = await convertTemplate(content, "./c.js");
+    const errors = checkProject({ "c.ts": component, "template.ts": result.text }, compilerOptions);
+    assert.equal(errors.length, 2, errors.join("\n"));
+    assert.match(errors[0]!, /TS18048: '\$cmp\.settings\.data' is possibly 'undefined'/);
+    assert.match(errors[1]!, /TS2551: Property 'titel' does not exist on type 'C'\. Did you mean 'title'\?/);
+  });
+
+  describe("each expression of a valid template, left unfinished", () => {
+    // Every expression the templates have, one at a time, with a `.` before its `}`: the template should
+    // convert as it did, but for the unfinished expression, and type check as it did.
+    /** Each expression a template has, as the offset of its `}`. Literals' dots aren't unfinished. */
+    const closings = (content: string) =>
+      [...content.matchAll(/\{([^{}]*)\}/g)]
+        .filter(([, expression]) => /[\w$)\]]$/.test(expression!) && !/\d$/.test(expression!))
+        .map((m) => m.index + m[0].length - 1);
+
+    for (const { apiVersion, content } of TEMPLATES) {
+      it(`converts and type checks each one as it does when it's finished (API ${apiVersion})`, async () => {
+        const valid = await convertTemplate(content, "./c.js", { apiVersion });
+        assert.deepEqual(valid.diagnostics, []);
+        const variants = closings(content);
+        assert.ok(variants.length >= 10, `only ${variants.length} expressions`);
+        const files: Record<string, string> = { "c.ts": component, "valid.ts": valid.text };
+        for (const [i, close] of variants.entries()) {
+          const broken = content.slice(0, close) + "." + content.slice(close);
+          const label = broken.slice(broken.lastIndexOf("{", close), close + 2);
+          const result = await convertTemplate(broken, "./c.js", { apiVersion });
+          assert.equal(result.text.split(FINISH).length, 2, `${label} is finished once`);
+          assert.equal(result.text.replace(`.${FINISH}`, ""), valid.text, `${label} converts as it does finished`);
+          assert.deepEqual(
+            result.diagnostics.map(({ message }) => message.slice(0, "LWC1083".length)),
+            ["LWC1083"],
+            `${label} has only the compiler's error`,
+          );
+          assert.ok(sourcesOf(result, ".").includes(close), `${label}'s dot maps to the template`);
+          files[`variant${i}.ts`] = result.text;
+        }
+        assert.deepEqual(checkProject(files, compilerOptions), []);
+      });
+    }
+  });
+  describe("inserted text", () => {
+    /** What the converter writes for a missing operand, around its expression's `}`. */
+    const OPERAND = "(\n// @ts-ignore\n{} satisfies typeof $cmp as any)";
+    /** The map data's pieces of output, each with the template range it maps to and its features. */
+    const pieces = (result: ConvertedTemplate, content: string) =>
+      mappedText(result, content).map(([virtual, original], i) => ({
+        virtual,
+        original,
+        start: result.mapData[i * 2]!.sourcePos,
+        features: result.mapData[i * 2]!.features,
+      }));
+
+    it("writes an object literal of the component where an operand is missing, with nothing inserted mapped", async () => {
+      const result = await convertTemplate("<template><p>{format(}</p></template>", "./c.js", { apiVersion: 66 });
+      assert.equal(templateCode(result.text), `($cmp.format(${OPERAND}));\n`);
+      const content = "<template><p>{format(}</p></template>";
+      assert.ok(
+        pieces(result, content).every(({ virtual, original }) => !virtual.includes(PLACEHOLDER) && (virtual !== ")" || original === "{")),
+        "what's inserted maps to nothing: the only ) mapped is the parenthesized expression's, to its brace",
+      );
+    });
+
+    it("maps the expression's } in the operand verbatim, for completions only, and the character before the cursor to everything else", async () => {
+      // the editor completes at a position mapped verbatim, in the object literal before its `}`
+      const content = "<template><p>{title + }</p></template>";
+      const result = await convertTemplate(content, "./c.js", { apiVersion: 66 });
+      const cursor = content.indexOf("+ }") + 2;
+      assert.deepEqual(
+        pieces(result, content)
+          .filter(({ start }) => start === cursor - 1 || start === cursor)
+          .map(({ virtual, original, start, features }) => [virtual, original, start, features]),
+        [
+          [" ", " ", cursor - 1, MapFeature.All & ~MapFeature.Completion],
+          ["}", "}", cursor, MapFeature.Completion],
+        ],
+      );
+      const brace = result.text.indexOf("{} satisfies") + 1;
+      assert.ok(
+        result.mapData.some(({ destPos, sourcePos }) => destPos === brace && sourcePos === cursor),
+        "the cursor is in the object literal",
+      );
+    });
+
+    it("writes an object literal of the component in empty braces, with the attribute's } in it", async () => {
+      const content = "<template><p title={}></p></template>";
+      const result = await convertTemplate(content, "./c.js");
+      assert.equal(templateCode(result.text), `${OPERAND};\n`);
+      assert.deepEqual(
+        pieces(result, content)
+          .filter(({ features }) => features === MapFeature.Completion)
+          .map(({ virtual, start }) => [virtual, start]),
+        [["}", content.indexOf("}")]],
+      );
+      assert.deepEqual(result.diagnostics, [], "the compiler takes {} as text, so there's nothing to report");
+    });
+
+    it("maps what's after inserted text to where it is in the template, and reports errors there", async () => {
+      const content = "<template><p>{format(} {rows[} {title}</p><p title={settings.data}></p><p lwc:else></p></template>";
+      const result = await convertTemplate(content, "./c.js", { apiVersion: 66 });
+      assert.deepEqual(sourcesOf(result, "title"), [content.indexOf("title}")]);
+      assert.deepEqual(sourcesOf(result, "settings.data"), [content.indexOf("settings.data")]);
+      for (const { start, length } of result.diagnostics) {
+        assert.ok(start + length <= content.length);
+      }
+      assert.deepEqual(
+        result.diagnostics.map(({ message, start, length }) => [message.slice(0, "LWC1083".length), content.slice(start, start + length)]),
+        [
+          ["LWC1083", "{format(} {rows[} {title}"], // the compiler reports a run of text once
+          ["LWC1165", "<p lwc:else></p>"],
+        ],
+      );
+    });
+
+    it("writes conditionals' made-up branches", async () => {
+      const result = await convertTemplate("<template><p>{hidden ? }</p><p>{hidden ? title}</p></template>", "./c.js", { apiVersion: 66 });
+      assert.equal(
+        templateCode(result.text),
+        // only the branch at the cursor is an object literal to complete in: the made-up other one isn't
+        `($cmp.hidden ? ${OPERAND}:$cmp.${FINISH});\n($cmp.hidden ? $cmp.title:$cmp.${FINISH});\n`,
+      );
+    });
+
+    it("writes a trimmed member access back inside what's inserted after it", async () => {
+      const result = await convertTemplate("<template><p>{format(settings.}</p></template>", "./c.js", { apiVersion: 66 });
+      assert.equal(templateCode(result.text), `($cmp.format($cmp.settings.${FINISH}));\n`);
+    });
+
+    it("type checks without errors of its own", async () => {
+      const content = `<template>
+    <p title={}>{format(} {title + } {hidden ? } {items[} {format(settings.}</p>
+    <button onclick="{(event) => }"></button>
+</template>`;
+      const result = await convertTemplate(content, "./c.js", { apiVersion: 66 });
+      assert.deepEqual(checkProject({ "c.ts": component, "template.ts": result.text }, compilerOptions), []);
+    });
+  });
+
+  describe("typing each expression of a valid template", () => {
+    // Every prefix of every expression, as it is while it's typed (with its `}` closed by the editor):
+    // the rest of the template should parse as it does when it's finished, and the TypeScript it
+    // converts to should have no syntax errors. The prefixes it can't do that for are in the snapshot.
+
+    /** How many nodes a parse has, all the way down. */
+    const nodeCount = (node: unknown): number =>
+      node === null || typeof node !== "object"
+        ? 0
+        : 1 + ((node as { children?: unknown[] }).children ?? []).reduce<number>((sum, child) => sum + nodeCount(child), 0);
+
+    for (const { apiVersion, content } of TEMPLATES) {
+      it(`keeps the rest of the template at every prefix, with no syntax errors (API ${apiVersion})`, async (t) => {
+        const compiler = await loadTemplateCompiler();
+        const whole = nodeCount(compiler.parse(content, apiVersion).root);
+        const files: Record<string, string> = { "c.ts": component };
+        const unrepaired = new Set<string>();
+        const codegen = new Set<string>();
+        let typed = 0;
+        for (const match of content.matchAll(/\{([^{}]*)\}/g)) {
+          const expression = match[1]!;
+          const open = match.index;
+          for (let length = 0; length < expression.length; length++) {
+            const prefix = expression.slice(0, length);
+            const template = content.slice(0, open + 1) + prefix + content.slice(open + 1 + expression.length);
+            const { parsed } = repairTemplate(template, (source) => compiler.parse(source, apiVersion));
+            if (parsed.errors.length > 0 || nodeCount(parsed.root) !== whole) {
+              unrepaired.add(`{${prefix}}`);
+              continue;
+            }
+            const result = await convertTemplate(template, "./c.js", { apiVersion });
+            for (const { message } of result.diagnostics.filter(({ message }) => !message.startsWith("LWC1083"))) {
+              codegen.add(`{${prefix}}: ${message.replace(/^.* - /, "")}`);
+            }
+            files[`typed${typed++}.ts`] = result.text;
+          }
+        }
+        assert.ok(typed > 100, `only ${typed} prefixes`);
+        assert.deepEqual(
+          checkProject(files, compilerOptions).filter((error) => / TS1\d{3}:/.test(error)),
+          [],
+        );
+        t.assert.snapshot({ unrepaired: [...unrepaired], codegen: [...codegen] });
+      });
+    }
   });
 });

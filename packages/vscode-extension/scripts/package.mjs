@@ -59,7 +59,9 @@ if (!local) {
   // Fail early, with a clear message, when a dependency has no published version in its range.
   const unpublished = Object.entries(dependencies).filter(([name, range]) => {
     try {
-      return execFileSync(npm, ["view", `${name}@${range}`, "version"], { stdio: ["ignore", "pipe", "ignore"], encoding: "utf8" }).trim() === "";
+      return (
+        execFileSync(npm, ["view", `${name}@${range}`, "version"], { stdio: ["ignore", "pipe", "ignore"], encoding: "utf8" }).trim() === ""
+      );
     } catch {
       return true;
     }

@@ -41,10 +41,21 @@ import { importNameParts } from "../../names.ts";
 import { ComponentTypes, TemplateRefs } from "./declarations.ts";
 import { componentNames, isSimple, type ComponentName } from "./expressions.ts";
 import { helperDeclarations } from "./helpers.ts";
+import { PLACEHOLDER, Repairs, repairTemplate, type Insert, type Trim } from "./repair.ts";
 import { slotDeclarations, slottedContent, templateSlots } from "./slots.ts";
 import { TemplateSource, type ExpressionOrigin } from "./source.ts";
 import { elementType, tagKind, type TagKind } from "./tags.ts";
 import { Writer } from "./writer.ts";
+
+/**
+ * What goes before a made-up name (repairTemplate's PLACEHOLDER), which finishes an unfinished expression
+ * (`{row.}`, `{format(}`) so it parses. The name is on a line of its own, so the editor completes where
+ * it's missing (after `row.`) rather than replacing it, and errors on it (it doesn't exist) are ignored.
+ */
+const BEFORE_PLACEHOLDER = "\n// @ts-ignore\n";
+
+/** Every editor feature but completions. */
+const NOT_COMPLETION = MapFeature.All & ~MapFeature.Completion;
 
 /** What a handler must be: any function, whatever the event it's given. */
 const HANDLER_TYPE = "(...args: any[]) => unknown";
@@ -146,9 +157,16 @@ class TemplateConverter {
   #loopItems = 0;
   /** How many loops have needed a variable for their list (see #loop). */
   #loopLists = 0;
+  /** How unfinished expressions were repaired before parsing (see repairTemplate). */
+  readonly #repairs: Repairs;
 
-  constructor(source: string, context: TemplateContext, compiler: TemplateCompiler) {
+  /**
+   * `source` is the template as it was parsed, which may have had unfinished expressions repaired
+   * (`repairs`). Offsets written to `out`, and in `diagnostics`, are its own.
+   */
+  constructor(source: string, context: TemplateContext, compiler: TemplateCompiler, repairs = new Repairs()) {
     this.#source = new TemplateSource(source, { complexExpressions: hasComplexExpressions(context.apiVersion) });
+    this.#repairs = repairs;
     this.#context = context;
     this.#compiler = compiler;
     this.#baseComponents = context.baseComponents ?? LIGHTNING_COMPONENTS;
@@ -263,6 +281,11 @@ class TemplateConverter {
    * every piece maps back, with `$cmp.` before the component's members. `$cmp.` maps to the `{`, so a
    * diagnostic about a whole expression (such as a handler that isn't a function) starts there rather
    * than at the start of the file.
+   *
+   * An unfinished expression is written as it is in the template too (see repairTemplate): what was
+   * trimmed from it is written back, so `{row.}` is `row.`, where TypeScript completes `row`'s members.
+   * A made-up name where an operand is missing (`{format(}`) is a member of the component, with its
+   * `$cmp.` mapped to where it's missing, so TypeScript completes the component's members there.
    */
   #expression(expression: TemplateExpression, origin: ExpressionOrigin): void {
     const { brace, at } = origin;
@@ -273,7 +296,7 @@ class TemplateConverter {
     }
     const copy = (start: number, end: number) => {
       if (start < end) {
-        this.out.write(this.#source.text.slice(at(start), at(end)), at(start), at(end));
+        this.#copy(at(start), at(end));
       }
     };
     const simple = isSimple(expression);
@@ -286,13 +309,81 @@ class TemplateConverter {
       if (shorthand) {
         this.out.write(": ");
       }
-      this.out.write("$cmp.", brace, brace + 1);
-      copied = start;
+      copied = this.#member(at(start), at(end), brace) ? end : start;
     }
     copy(copied, expression.end);
+    const trim = this.#repairs.trimAt(at(expression.end));
+    if (trim !== undefined) {
+      this.#trimmed(trim);
+    }
     if (!simple) {
       this.out.write(")", brace, brace + 1);
     }
+  }
+
+  /**
+   * Writes the `$cmp.` before a member of the component, between `start` and `end` of the template, or,
+   * for a made-up name where an operand is missing, what's written instead of it (see #missingOperand).
+   * Returns whether it wrote the member too, so it isn't copied.
+   */
+  #member(start: number, end: number, brace: number): boolean {
+    if (this.#source.text.slice(start, end) !== PLACEHOLDER) {
+      this.out.write("$cmp.", brace, brace + 1);
+      return false;
+    }
+    const insert = this.#repairs.placeholderAt(start);
+    if (insert !== undefined && this.#source.text[insert.start + insert.text.length] === "}") {
+      this.#missingOperand(insert);
+      return true;
+    }
+    this.out.write("$cmp." + BEFORE_PLACEHOLDER);
+    return false;
+  }
+
+  /**
+   * Writes an operand where the template is missing one (`{}`, `{title + }`), as an object literal that
+   * satisfies the component, so TypeScript completes the component's members in it. It's `any`, so it's
+   * not an error wherever it is, and it's missing them all, which is ignored. Its `}` is the expression's
+   * own, mapped verbatim: the editor only completes at a position mapped verbatim, and the cursor, just
+   * before the expression's `}`, is just before it.
+   */
+  #missingOperand(insert: Insert): void {
+    this.out.write(`(${BEFORE_PLACEHOLDER}{`);
+    this.out.writeOriginal("}", insert.originalStart, insert.originalStart + 1, MapFeature.Completion);
+    this.out.write(" satisfies typeof $cmp as any)");
+  }
+
+  /**
+   * Writes the template from `start` to `end`, mapped to it, but for what repairTemplate changed: text it
+   * inserted is written unmapped, and text it trimmed is written back where it was.
+   */
+  #copy(start: number, end: number): void {
+    const { text } = this.#source;
+    for (const piece of this.#repairs.pieces(start, end)) {
+      if (piece.kind === "inserted") {
+        this.out.write(text.slice(piece.start, piece.end));
+      } else if (piece.kind === "trimmed") {
+        this.#trimmed(piece.trim);
+      } else if (this.#repairs.placeholderAt(piece.end) !== undefined) {
+        // the character before a missing operand: completions there are in the operand (see #missingOperand)
+        const last = piece.end - 1;
+        if (piece.start < last) {
+          this.out.write(text.slice(piece.start, last), piece.start, last);
+        }
+        this.out.write(text.slice(last, piece.end), last, piece.end, NOT_COMPLETION);
+      } else {
+        this.out.write(text.slice(piece.start, piece.end), piece.start, piece.end);
+      }
+    }
+  }
+
+  /**
+   * Writes trimmed text back, finished by a made-up name on the next line: `a.` then a line break is a
+   * member access of what follows.
+   */
+  #trimmed(trim: Trim): void {
+    this.out.writeOriginal(trim.text, trim.originalStart, trim.originalStart + trim.text.length);
+    this.out.write(BEFORE_PLACEHOLDER + PLACEHOLDER);
   }
 
   /** An expression's members of the component, or undefined when LWC rejects it, which is reported on it. */
@@ -578,8 +669,9 @@ class TemplateConverter {
  */
 export async function convertTemplate(content: string, componentModule: string, context: TemplateContext = {}): Promise<ConvertedTemplate> {
   const compiler = await loadTemplateCompiler();
-  const { root, errors } = compiler.parse(content, context.apiVersion);
-  const converter = new TemplateConverter(content, context, compiler);
+  const { source, parsed, errors, repairs } = repairTemplate(content, (text) => compiler.parse(text, context.apiVersion));
+  const { root } = parsed;
+  const converter = new TemplateConverter(source, context, compiler, repairs);
   const out = converter.out;
   out.write(`import type __Component from ${JSON.stringify(componentModule)};
 declare const $cmp: InstanceType<typeof __Component>;
@@ -607,5 +699,10 @@ declare const $cmp: InstanceType<typeof __Component>;
     const end = Math.min(start + Math.max(error.location?.length ?? 0, 0), content.length);
     return { message: error.message, start, length: end - start };
   });
-  return { text: out.text, mapData: out.mapData, diagnostics: [...parseErrors, ...converter.diagnostics] };
+  const toOriginal = (position: number) => repairs.toOriginal(position);
+  const codegenErrors = converter.diagnostics.map(({ message, start, length }) => {
+    const originalStart = toOriginal(start);
+    return { message, start: originalStart, length: toOriginal(start + length) - originalStart };
+  });
+  return { text: out.text, mapData: out.originalMapData(toOriginal), diagnostics: [...parseErrors, ...codegenErrors] };
 }

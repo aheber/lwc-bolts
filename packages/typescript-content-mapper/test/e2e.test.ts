@@ -16,7 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
-import { DiagnosticDirectivePolicy, SpanMap, SpanMapKind } from "typescript/ast";
+import { DiagnosticDirectivePolicy, SpanMap, SpanMapFeature, SpanMapKind } from "typescript/ast";
 import { API, DiagnosticCategory, type Diagnostic, type Program } from "typescript/sync";
 import { parse } from "jsonc-parser";
 import { applySetup, findLwcFolders, planSetup, readPackageDirectories } from "@lwc-bolts/project-setup";
@@ -756,6 +756,156 @@ export const wrong: number = data.key;
         withProgram(dir, (program) => errors(program, dir)).map((d) => [d.file, d.line, d.column, d.code]),
         [[`${bundle}/orders.html`, 2, 22, 2322]], // card has no slot named headr
       );
+    });
+
+    describe("unfinished expressions", () => {
+      /**
+       * What TypeScript completes at the `|` in a template, as the editor asks: at the template position's
+       * exact projection into the virtual code, by name. Also the errors in the project.
+       */
+      const complete = (template: string, metaXml = meta) => {
+        const cursor = template.indexOf("|");
+        const dir = setup({ "orders.html": template.replace("|", ""), "orders.js-meta.xml": metaXml });
+        const configFileName = path.join(dir, "tsconfig.json");
+        const html = path.join(dir, bundle, "orders.html");
+        using api = new API({ cwd: dir, runExternalCode: true });
+        using snapshot = api.createSnapshot({ openProjects: [configFileName] });
+        const project = snapshot.getConfiguredProject(configFileName);
+        assert.ok(project);
+        const file = project.program.getSourceFile(html);
+        assert.ok(file?.spanMap);
+        // the language server completes only through a span copied verbatim (see templates.lsp.test.ts)
+        const [projection] = file.spanMap
+          .originalToVirtualPositions(cursor, SpanMapFeature.Completion)
+          .filter(({ fidelity }) => SpanMap.isExact(fidelity));
+        assert.ok(projection, "the cursor maps into the virtual code, exactly");
+        const info = project.languageService.getCompletionsAtPosition(html, projection.position);
+        return {
+          // an optional member's name ends in `?`
+          names: (info?.entries ?? []).map((entry) => entry.name.replace(/\?$/, "")).sort(),
+          errors: errors(project.program, dir).map((d) => [d.line, d.column, d.code, d.inVirtualCode]),
+          replacement: (info as { optionalReplacementSpan?: unknown } | undefined)?.optionalReplacementSpan,
+        };
+      };
+      const ORDERS = ["handleClick", "rows", "settings", "title"];
+
+      const CASES: [name: string, template: string, names: string[]][] = [
+        ["an attribute", "<template>\n    <p title={settings.|}></p>\n</template>\n", ["data"]],
+        ["an optional member access", "<template>\n    <p title={settings?.|}></p>\n</template>\n", ["data"]],
+        ["text", "<template>\n    <p>{settings.|}</p>\n</template>\n", ["data"]],
+        ["text directly in the root template", "<template>{settings.|}</template>\n", ["data"]],
+        ["a directive", "<template>\n    <template lwc:if={settings.|}><p></p></template>\n</template>\n", ["data"]],
+        [
+          "an event handler",
+          "<template>\n    <button onclick={handleClick.|}></button>\n</template>\n",
+          ["apply", "arguments", "bind", "call", "caller", "length", "name", "prototype", "toString"],
+        ],
+        [
+          "a loop variable",
+          '<template>\n    <template for:each={rows} for:item="row"><p key={row.id}>{row.|}</p></template>\n</template>\n',
+          ["id", "name", "total"],
+        ],
+        [
+          "a base component's property, among its other attributes",
+          '<template>\n    <lightning-input value={settings.|} name="x" onblur={handleClick}></lightning-input>\n</template>\n',
+          ["data"],
+        ],
+      ];
+      for (const [name, template, names] of CASES) {
+        it(`completes the members of an unfinished expression in ${name}, with only the compiler's error`, () => {
+          const result = complete(template);
+          for (const expected of names) {
+            assert.ok(result.names.includes(expected), `${expected} in ${result.names.join(", ")}`);
+          }
+          assert.ok(!result.names.includes("__lwcUnfinished"));
+          assert.equal(result.replacement, undefined, "a completion is inserted at the cursor, not over the made-up name");
+          const line = template.slice(0, template.indexOf("|")).split("\n").length;
+          assert.deepEqual(
+            result.errors.map(([errorLine, , code]) => [errorLine, code]),
+            [[line, 1002]], // LWC1083, the template compiler's, from the mapper
+          );
+        });
+      }
+
+      it("completes a member of a member, keeping the error the finished expression would have", () => {
+        const result = complete("<template>\n    <p title={settings.data.|}></p>\n</template>\n");
+        assert.deepEqual(result.names, ["currency"]);
+        assert.deepEqual(result.errors, [
+          [2, 8, 1002, false], // LWC1083, on the attribute
+          [2, 14, 18048, false], // settings.data is possibly undefined, on its brace
+        ]);
+      });
+
+      it("completes in a quoted complex expression", () => {
+        const result = complete('<template>\n    <p title="{title ?? settings.|}"></p>\n</template>\n', meta.replace("62.0", "66.0"));
+        assert.deepEqual(result.names, ["data"]);
+        assert.deepEqual(
+          result.errors.map(([line, , code]) => [line, code]),
+          [[2, 1002]],
+        );
+      });
+
+      // Where an operand is missing, the mapper inserts a made-up name, and completes the component's members.
+      const COMPLEX = meta.replace("62.0", "66.0");
+      const MEMBER_CASES: [name: string, template: string, metaXml: string, errors: number[]][] = [
+        ["empty braces in an attribute", "<template>\n    <p title={|}></p>\n</template>\n", meta, []], // the compiler takes {} as text
+        ["empty braces in text", "<template>\n    <p>{ |}</p>\n</template>\n", meta, [1002]],
+        ["empty braces in text, at complex expressions' version", "<template>\n    <p>{|}</p>\n</template>\n", COMPLEX, [1002]],
+        ["an operand after a binary operator", "<template>\n    <p>{title + |}</p>\n</template>\n", COMPLEX, [1002]],
+        ["an argument of an unclosed call", "<template>\n    <p>{rows.slice(|}</p>\n</template>\n", COMPLEX, [1002]],
+        ["an argument after a comma", "<template>\n    <p>{rows.slice(0, |}</p>\n</template>\n", COMPLEX, [1002]],
+        ["an unclosed index", "<template>\n    <p>{rows[|}</p>\n</template>\n", COMPLEX, [1002]],
+        ["a conditional's branch", "<template>\n    <p>{title ? |}</p>\n</template>\n", COMPLEX, [1002]],
+        ["an arrow function's body", '<template>\n    <button onclick="{(event) => |}"></button>\n</template>\n', COMPLEX, [1002]],
+        ["a quoted attribute", '<template>\n    <p title="{title ?? |}"></p>\n</template>\n', COMPLEX, [1002]],
+      ];
+      for (const [name, template, metaXml, codes] of MEMBER_CASES) {
+        it(`completes the component's members in ${name}`, () => {
+          const result = complete(template, metaXml);
+          assert.deepEqual(
+            result.names.filter((member) => ORDERS.includes(member)),
+            ORDERS,
+            result.names.join(", "),
+          );
+          assert.ok(!result.names.includes("__lwcUnfinished"));
+          assert.equal(result.replacement, undefined, "a completion is inserted at the cursor, not over the made-up name");
+          const line = template.slice(0, template.indexOf("|")).split("\n").length;
+          assert.deepEqual(
+            result.errors.map(([errorLine, , code]) => [errorLine, code]),
+            codes.map((code) => [line, code]),
+          );
+        });
+      }
+
+      it("completes the component's members in an argument being typed in an unclosed call, with the name's own error", () => {
+        const result = complete("<template>\n    <p>{rows.slice(ti|}</p>\n</template>\n", COMPLEX);
+        assert.ok(result.names.includes("title"), result.names.join(", "));
+        assert.deepEqual(result.errors, [
+          [2, 8, 1002, false], // LWC1083, on the run of text
+          [2, 20, 2339, false], // ti isn't a member, yet
+        ]);
+      });
+
+      it("maps what's after inserted text back to the template", () => {
+        const result = complete("<template>\n    <p>{rows.slice(} {rows[} {titel}{|}</p>\n</template>\n", COMPLEX);
+        assert.deepEqual(
+          result.names.filter((member) => ORDERS.includes(member)),
+          ORDERS,
+        );
+        assert.deepEqual(result.errors, [
+          [2, 8, 1002, false],
+          [2, 31, 2551, false], // titel, did you mean title? where it is in the template
+        ]);
+      });
+
+      it("completes the component's members in a finished expression as it did, for comparison", () => {
+        const result = complete("<template>\n    <p title={ti|tle}></p>\n</template>\n");
+        assert.deepEqual(
+          result.names.filter((name) => ORDERS.includes(name)),
+          ORDERS,
+        );
+        assert.deepEqual(result.errors, []);
+      });
     });
   });
 

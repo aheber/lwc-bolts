@@ -35,3 +35,23 @@ $cmp.item;
 $cmp.it;
 
 `;
+
+exports[`unfinished expressions > typing each expression of a valid template > keeps the rest of the template at every prefix, with no syntax errors (API 62) 1`] = `
+{
+  "unrepaired": [
+    "{i}",
+    "{}"
+  ],
+  "codegen": []
+}
+`;
+
+exports[`unfinished expressions > typing each expression of a valid template > keeps the rest of the template at every prefix, with no syntax errors (API 66) 1`] = `
+{
+  "unrepaired": [
+    "{for}",
+    "{format(title) + for}"
+  ],
+  "codegen": []
+}
+`;

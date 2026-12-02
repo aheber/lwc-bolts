@@ -61,6 +61,10 @@ const [{ text, mapData, diagnostics }] = await convert([
 
 `text` contains TypeScript module text that imports the bundle's component (`componentModule`, `../orders.js` here), unlike metadata's global declarations. Its default export is the compiled template, named after the file (`compactTemplate` here), so the component can import it for `render()`. `diagnostics` include the LWC template compiler's errors, as `TemplateError`s. `bundleApiVersion` and `defaultExportName` are provided by the caller (we expose utility methods to help capture them from related files). Each template's output declares its own slots so they can be checked by containing components. Templates are parsed with `@lwc/template-compiler`, base component definitions come from [`@lwc-bolts/lightning-base-components`](../lightning-base-components).
 
+#### Templates being edited
+
+An expression that's still being typed doesn't parse, and the template compiler drops the whole element (or run of text) around it, which leaves nothing to check or complete. Before parsing, each unfinished expression is repaired so it parses then the repair is undone before the file is returned to TypeScript.
+
 ## Custom Label
 
 Importing a Custom Label named `MyLabel`:
