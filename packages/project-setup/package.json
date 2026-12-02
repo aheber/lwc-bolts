@@ -1,6 +1,6 @@
 {
   "name": "@lwc-bolts/project-setup",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Sets up an SFDX project's TypeScript configuration for the lwc-bolts content mapper (TypeScript 7), and keeps it in step with sfdx-project.json",
   "type": "module",
   "publishConfig": {

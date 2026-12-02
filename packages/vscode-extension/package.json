@@ -4,7 +4,7 @@
   "type": "module",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "repository": "https://github.com/aheber/lwc-bolts",
   "icon": "assets/logo.png",
   "author": {
@@ -173,8 +173,8 @@
     "typescript": "7.1.0-beta"
   },
   "dependencies": {
-    "@lwc-bolts/project-setup": "^1.0.0",
-    "@lwc-bolts/typescript-content-mapper": "^1.0.0"
+    "@lwc-bolts/project-setup": "^1.0.1",
+    "@lwc-bolts/typescript-content-mapper": "^1.0.1"
   },
   "allowScripts": {
     "@vscode/vsce-sign": true
