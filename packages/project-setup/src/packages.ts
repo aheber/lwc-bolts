@@ -20,7 +20,7 @@ export const LIGHTNING_TYPES_PACKAGE = "@salesforce/lightning-types";
  * mapper's against its package.json, and TypeScript's against TYPESCRIPT_PACKAGE.
  */
 export const KNOWN_VERSIONS: Readonly<Record<string, string>> = {
-  [CONTENT_MAPPER_PACKAGE]: "1.0.1",
+  [CONTENT_MAPPER_PACKAGE]: "1.0.2",
   typescript: "7.1.0-beta",
   [LIGHTNING_TYPES_PACKAGE]: "0.10.1",
 };

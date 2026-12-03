@@ -261,6 +261,26 @@ describe("project configuration", () => {
     assert.deepEqual(config.conformConfig(conformed.text, policy), { text: conformed.text, changes: [] });
   });
 
+  it("keeps the project's own include entries where they are when it restores the managed ones, and still removes stale ones", () => {
+    const dir = project(["force-app"], { "types/real.d.ts": "", "mocks/index.js": "" });
+    const plan = config.planSetup(dir);
+    assert.ok(!("error" in plan));
+    config.applySetup(plan);
+    const file = plan.projectConfig.path;
+    const [packages, ...rest] = JSON.parse(readFileSync(file, "utf8")).include as string[];
+    // the project's own lines, above the package directory and above the typings, and a stale one
+    const own = ["../../../../types/real.d.ts", packages!, "../../../../mocks", ...rest];
+    for (const [version, merge] of Object.entries(salesforceMerges)) {
+      const edited = { ...JSON.parse(readFileSync(file, "utf8")), include: [...own.slice(0, 2), "../../../../gone", ...own.slice(2)] };
+      writeFileSync(file, merge(JSON.stringify(edited)));
+      const again = config.planSetup(dir);
+      assert.ok(!("error" in again));
+      assert.deepEqual(JSON.parse(again.projectConfig.text).include, own, version);
+      config.writeFiles(config.planMaintenance(dir));
+      assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).include, own, version);
+    }
+  });
+
   it("adds include, and the mapper, to a config without them", () => {
     const dir = project(["force-app"]);
     const folder = lwc(dir, "force-app");

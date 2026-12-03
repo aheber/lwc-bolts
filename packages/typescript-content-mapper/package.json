@@ -1,6 +1,6 @@
 {
   "name": "@lwc-bolts/typescript-content-mapper",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "TypeScript content mapper that exposes Salesforce metadata (Apex, labels, schema, static resources, ...) as importable LWC modules",
   "type": "module",
   "exports": {
@@ -49,7 +49,7 @@
   },
   "devDependencies": {
     "@lwc-bolts/lightning-base-components": "^1.0.0",
-    "@lwc-bolts/project-setup": "^1.0.0",
+    "@lwc-bolts/project-setup": "^1.0.2",
     "@types/node": "^22.20.5",
     "jsonc-parser": "^3.3.1",
     "typescript": "7.1.0-beta"

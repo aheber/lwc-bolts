@@ -56,8 +56,8 @@ describe("config rules", () => {
       "mine",
       "a",
       "b",
-      "c",
       "mine2",
+      "c",
       "d",
     ]);
     assert.deepEqual(parse(conformConfig(`{ "include": ["c"] }`, policy)!.text).include, ["a", "b", "c", "d"]);

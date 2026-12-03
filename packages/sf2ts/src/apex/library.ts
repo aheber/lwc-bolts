@@ -32,8 +32,7 @@ export interface LibraryTypeRef {
  * search, or the project's SObjects (in a namespace that has them, such as Schema).
  */
 export type ResolutionStep =
-  | { readonly kind: "type"; readonly ref: LibraryTypeRef }
-  | { readonly kind: "sobjects"; readonly namespace: string };
+  { readonly kind: "type"; readonly ref: LibraryTypeRef } | { readonly kind: "sobjects"; readonly namespace: string };
 
 export interface ApexLibrary {
   /** The namespace of this name (case-insensitive), as configured, or undefined for any other. */

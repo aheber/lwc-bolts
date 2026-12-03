@@ -40,8 +40,10 @@ export interface EnforceEntries {
   /** Whether an entry already in the array is a required one, deep equality by default; such as two spellings of one path. */
   readonly same?: (existing: unknown, required: unknown) => boolean;
   /**
-   * The order entries belong in, `contains` by default. A missing entry goes after the nearest entry
-   * before it in this order that the array has, or else before the nearest one after it, or else last.
+   * The order entries belong in, `contains` by default. A missing entry goes right before the nearest
+   * entry after it in this order that the array has, so other entries placed above that one stay above it
+   * and the ones restored next to it, keeping the project's own ordering. Without one, or when the array
+   * has it before the nearest entry before the missing one, it goes right after that entry, or else last.
    */
   readonly order?: readonly unknown[];
 }
@@ -199,19 +201,22 @@ function insertionIndex(
   if (position === -1) {
     return entries.length;
   }
-  for (let i = position - 1; i >= 0; i--) {
+  // right after the nearest entry before it, and right before the nearest one after it
+  let after: number | undefined;
+  for (let i = position - 1; i >= 0 && after === undefined; i--) {
     const index = entries.findLastIndex((each) => same(each, order[i]));
-    if (index !== -1) {
-      return index + 1;
-    }
+    after = index === -1 ? undefined : index + 1;
   }
-  for (let i = position + 1; i < order.length; i++) {
+  let before: number | undefined;
+  for (let i = position + 1; i < order.length && before === undefined; i++) {
     const index = entries.findIndex((each) => same(each, order[i]));
-    if (index !== -1) {
-      return index;
-    }
+    before = index === -1 ? undefined : index;
   }
-  return entries.length;
+  // before the next one, so entries above it stay above it, unless the array has the two the other way round
+  if (before !== undefined && (after === undefined || before >= after)) {
+    return before;
+  }
+  return after ?? entries.length;
 }
 
 type Walk =

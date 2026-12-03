@@ -1,6 +1,6 @@
 {
   "name": "@lwc-bolts/sf-plugin",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": "Salesforce CLI plugin that sets up an SFDX project's config files for the lwc-bolts content mapper.",
   "type": "module",
   "license": "MIT",
@@ -53,9 +53,9 @@
     "test": "node --conditions=@lwc-bolts/source --test 'test/**/*.test.ts'"
   },
   "dependencies": {
-    "@lwc-bolts/project-setup": "^1.0.0",
+    "@lwc-bolts/project-setup": "^1.0.2",
     "@lwc-bolts/sfdx-project": "^1.0.0",
-    "@lwc-bolts/typescript-content-mapper": "^1.0.0",
+    "@lwc-bolts/typescript-content-mapper": "^1.0.2",
     "@oclif/core": "^5.1.9",
     "@salesforce/core": "^9.4.1",
     "@salesforce/sf-plugins-core": "^13.0.8"
